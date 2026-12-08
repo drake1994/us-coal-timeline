@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<!--
+  U.S. COAL POWER TIMELINE, 1950–2040
+  Every coal generating unit in EIA's monthly generator inventory (EIA-860M):
+  when it came online, when it retired, and when it's planned to retire.
+
+  Organized like the siting dashboard:
+    1. <style>   how it looks
+    2. <body>    header + timeline bar, sidebar, map
+    3. CONFIG    years, colors, speeds, text
+    4. The code  data -> map, numbers, charts, slider
+  The data is built into this file (the <script id="coal-data"> block), so it
+  opens by double-clicking. Nothing else is needed except an internet connection
+  for the background map and the two libraries.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U.S. Coal Power, 1950–2040</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <style>
+    :root {
+      color-scheme: light;
+      --surface: #ffffff;
+      --surface-2: #f4f4f1;
+      --border: #e2e2dd;
+      --text-primary: #191919;
+      --text-secondary: #666666;
+      --accent: #191919;
+      --future: #6a4ce2;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; color: var(--text-primary); background: var(--surface-2); }
+    .app { display: flex; flex-direction: column; height: 100%; }
+
+    /* ---------- Header ---------- */
+    header {
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+      padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+    header .subtitle { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+    header .spacer { flex: 1; }
+    .control { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+    select, button {
+      font: inherit; font-size: 14px; color: var(--text-primary);
+      padding: 7px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer;
+    }
+    button:hover { background: var(--surface-2); }
+    button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #257de0; outline-offset: 2px; }
+
+    /* ---------- Timeline bar ---------- */
+    .timeline {
+      display: flex; align-items: center; gap: 14px; padding: 10px 20px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    #play { width: 88px; font-weight: 600; }
+    .slider-wrap { flex: 1; position: relative; padding-top: 16px; }
+    #year-slider { width: 100%; margin: 0; accent-color: #191919; height: 22px; cursor: pointer; }
+    .slider-marks { position: absolute; top: 0; left: 0; right: 0; height: 14px; font-size: 11px; color: var(--text-secondary); }
+    .slider-marks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+    .slider-marks .today { color: var(--future); font-weight: 600; }
+    .year-tag { font-size: 12px; color: var(--text-secondary); min-width: 150px; line-height: 1.3; }
+    .year-tag.future { color: var(--future); font-weight: 600; }
+    .year-readout { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 78px; text-align: right; }
+
+    /* ---------- Main layout ---------- */
+    .main { flex: 1; display: flex; min-height: 0; position: relative; }
+    aside {
+      width: 420px; flex: none; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 14px; border-right: 1px solid var(--border);
+    }
+    #map { flex: 1; background: #ffffff; }
+
+    .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .kpi .value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .kpi .label { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 4px; }
+    .card .hint { font-size: 12px; color: var(--text-secondary); margin: 0 0 8px; }
+    .chart-box { position: relative; height: 220px; }
+    .chart-box.short { height: 160px; }
+    .notes { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+    .notes p { margin: 0 0 6px; }
+
+    /* ---------- Map overlays ---------- */
+    .legend {
+      background: rgba(255,255,255,0.94); padding: 10px 12px; border-radius: 8px;
+      font-size: 12px; line-height: 1.7; box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+    }
+    .legend .row { display: flex; align-items: center; gap: 8px; }
+    .legend .sw { width: 16px; display: inline-flex; justify-content: center; }
+    .legend .group { margin-top: 4px; color: var(--text-secondary); }
+    .popup-title { font-weight: 650; font-size: 14px; }
+    .popup-sub { color: var(--text-secondary); margin: 1px 0 6px; font-size: 12px; }
+    .popup-table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .popup-table th { text-align: left; color: var(--text-secondary); font-weight: normal; padding: 2px 10px 2px 0; }
+    .popup-table td { padding: 2px 10px 2px 0; }
+    .popup-table td.num { text-align: right; }
+    .popup-table tr.gone td { color: #999; }
+    .popup-table tr.planned td:last-child { color: var(--future); }
+
+    @media (max-width: 900px) {
+      .app { height: auto; }
+      .main { flex-direction: column; }
+      #map { order: -1; height: 60vh; flex: none; }
+      aside { width: 100%; border-right: none; }
+      .year-readout { font-size: 22px; min-width: 56px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1 id="title"></h1>
+        <div class="subtitle" id="subtitle"></div>
+      </div>
+      <div class="spacer"></div>
+      <label class="control hide-clean">Color by
+        <select id="color-select">
+          <option value="status">Retirement status</option>
+          <option value="decade">Decade built</option>
+          <option value="grid">Grid region</option>
+        </select>
+      </label>
+      <label class="control hide-clean">Grid region
+        <select id="grid-select"><option value="all">All regions</option></select>
+      </label>
+      <label class="control hide-clean">State
+        <select id="state-select"><option value="all">All states</option></select>
+      </label>
+    </header>
+
+    <div class="timeline">
+      <button id="play" aria-label="Play the timeline">▶ Play</button>
+      <div class="slider-wrap">
+        <div class="slider-marks" id="slider-marks"></div>
+        <input type="range" id="year-slider" aria-label="Year">
+      </div>
+      <div class="year-readout" id="year-readout"></div>
+      <div class="year-tag" id="year-tag"></div>
+    </div>
+
+    <div class="main">
+      <aside>
+        <div class="kpis">
+          <div class="kpi"><div class="value" id="kpi-gw">–</div><div class="label">Coal capacity operating (GW)</div></div>
+          <div class="kpi"><div class="value" id="kpi-plants">–</div><div class="label">Plants operating</div></div>
+          <div class="kpi hide-clean"><div class="value" id="kpi-retired">–</div><div class="label">Retired since 2002 (GW)</div></div>
+          <div class="kpi hide-clean"><div class="value" id="kpi-planned">–</div><div class="label">Announced retirements reached (GW)</div></div>
+        </div>
+
+        <div class="card">
+          <h2 id="capacity-title">Operating coal capacity (GW)</h2>
+          <p class="hint hide-clean">Click the chart to jump to a year. Shaded: before 2002 (partial data) and from 2026 on (announced plans).</p>
+          <div class="chart-box"><canvas id="chart-capacity" aria-label="Operating coal capacity by region over time"></canvas></div>
+        </div>
+
+        <div class="card hide-clean">
+          <h2>Capacity added and retired each year (GW)</h2>
+          <div class="chart-box short"><canvas id="chart-change" aria-label="Coal capacity added and retired each year"></canvas></div>
+        </div>
+
+        <div class="notes hide-clean" id="notes"></div>
+      </aside>
+      <div id="map"></div>
+    </div>
+  </div>
+
+  <!-- For the single-file version, the data is pasted into a block here:
+       <script type="application/json" id="coal-data"> ... </script>
+       Without it, the page loads data/coal_units.geojson (use Live Server). -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- MapLibre draws the OpenFreeMap basemap; the small plugin lets Leaflet use it -->
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.0"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+
+  <script type="module">
+  {
+  // =================================================================
+  // CONFIG
+  // =================================================================
+  const CONFIG = {
+    title: 'U.S. Coal Power, 1950–2040',
+    subtitle: 'Every coal generating unit in EIA’s inventory: when it came online, when it retired, and what’s announced',
+    dataFile: 'data/coal_units.geojson',   // your export from ArcGIS Pro
+    dataAsOf: 'October 2026',              // EIA inventory month
+    startYear: 1950,
+    endYear: 2040,
+    dataStartsYear: 2002,     // EIA's retired list begins here
+    todayYear: 2026,          // years after this are announced plans
+    playSpeedMs: 180,         // time per year when playing
+    // Two ways to color plants and the capacity chart (switch with "Color by").
+    // Order = stacking order in the chart, bottom to top.
+    colorModes: {
+      status: {
+        title: 'Operating coal capacity by retirement status (GW)',
+        legendTitle: 'Operating, colored by status',
+        classes: [
+          { key: 'none',    name: 'No retirement date',   color: '#257de0' },
+          { key: 'planned', name: 'Announced retirement', color: '#f47230' },
+          { key: 'retired', name: 'Since retired',        color: '#9a9a9a' }
+        ],
+        classOf: u => u.kind === 'retired' ? 'retired' : u.kind === 'planned' ? 'planned' : 'none'
+      },
+      decade: {
+        title: 'Operating coal capacity by decade built (GW)',
+        legendTitle: 'Operating, colored by decade built',
+        classes: [   // one blue ramp: darker = older
+          { key: 'pre1960', name: 'Before 1960',   color: '#0e3d7e' },
+          { key: '1960s',   name: '1960s',         color: '#1757ac' },
+          { key: '1970s',   name: '1970s',         color: '#2370cd' },
+          { key: '1980s',   name: '1980s',         color: '#519ced' },
+          { key: '1990on',  name: '1990 or later', color: '#84b9f3' }
+        ],
+        classOf: u => u.on < 1960 ? 'pre1960' : u.on < 1970 ? '1960s' : u.on < 1980 ? '1970s' : u.on < 1990 ? '1980s' : '1990on'
+      },
+      grid: {
+        title: 'Operating coal capacity by grid region (GW)',
+        legendTitle: 'Operating, colored by grid region',
+        classes: [
+          { key: 'PJM',             name: 'PJM',              color: '#257de0' },
+          { key: 'MISO',            name: 'MISO',             color: '#f47230' },
+          { key: 'Non-market East', name: 'Non-market East',  color: '#00b894' },
+          { key: 'SPP',             name: 'SPP',              color: '#f2a600' },
+          { key: 'ERCOT',           name: 'ERCOT',            color: '#ee7fac' },
+          { key: 'Non-market West', name: 'Non-market West',  color: '#008a17' },
+          { key: 'Other',           name: 'CAISO, NYISO, ISO-NE, not reported', color: '#9a9a9a' }
+        ],
+        classOf: u => ['PJM', 'MISO', 'Non-market East', 'SPP', 'ERCOT', 'Non-market West'].includes(u.grid) ? u.grid : 'Other'
+      }
+    },
+    retiredColor: '#8a8a8a',
+    addedColor: '#4a4a4a',
+    retiredBarColor: '#ec4647',
+    plannedBarColor: '#f6a9a9'
+  };
+
+  const STATE_NAMES = { AL:'Alabama', AK:'Alaska', AZ:'Arizona', AR:'Arkansas', CA:'California', CO:'Colorado', CT:'Connecticut',
+    DE:'Delaware', DC:'District of Columbia', FL:'Florida', GA:'Georgia', HI:'Hawaii', ID:'Idaho', IL:'Illinois', IN:'Indiana',
+    IA:'Iowa', KS:'Kansas', KY:'Kentucky', LA:'Louisiana', ME:'Maine', MD:'Maryland', MA:'Massachusetts', MI:'Michigan',
+    MN:'Minnesota', MS:'Mississippi', MO:'Missouri', MT:'Montana', NE:'Nebraska', NV:'Nevada', NH:'New Hampshire',
+    NJ:'New Jersey', NM:'New Mexico', NY:'New York', NC:'North Carolina', ND:'North Dakota', OH:'Ohio', OK:'Oklahoma',
+    OR:'Oregon', PA:'Pennsylvania', RI:'Rhode Island', SC:'South Carolina', SD:'South Dakota', TN:'Tennessee', TX:'Texas',
+    UT:'Utah', VT:'Vermont', VA:'Virginia', WA:'Washington', WV:'West Virginia', WI:'Wisconsin', WY:'Wyoming' };
+
+  // =================================================================
+  // Helpers
+  // =================================================================
+  const esc = v => String(v ?? '').replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n, d = 0) => n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const YEARS = [];
+  for (let y = CONFIG.startYear; y <= CONFIG.endYear; y++) YEARS.push(y);
+  let colorMode = 'status';
+  const MODE = () => CONFIG.colorModes[colorMode];
+  const classColor = key => MODE().classes.find(c => c.key === key).color;
+
+  // A unit is operating at the end of year y if it started by y and hasn't (yet) retired
+  const isOn = (u, y) => u.on <= y && (u.off === null || u.off > y);
+
+  // =================================================================
+  // Data: load your coal units and group them into plants
+  // =================================================================
+  const REGION = {};
+  Object.entries({
+    West:      'AK AZ CA CO HI ID MT NV NM OR UT WA WY',
+    Midwest:   'IL IN IA KS MI MN MO NE ND OH SD WI',
+    South:     'AL AR DE DC FL GA KY LA MD MS NC OK SC TN TX VA WV',
+    Northeast: 'CT ME MA NH NJ NY PA RI VT'
+  }).forEach(([region, states]) => states.split(' ').forEach(st => REGION[st] = region));
+
+  async function loadUnits() {
+    const embedded = document.getElementById('coal-data');
+    if (embedded) return JSON.parse(embedded.textContent);
+    const response = await fetch(CONFIG.dataFile);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    return response.json();
+  }
+
+  let geojson;
+  try {
+    geojson = await loadUnits();
+  } catch (err) {
+    document.getElementById('notes').innerHTML =
+      `<p style="color:#9a3b00"><strong>Could not load ${esc(CONFIG.dataFile)}.</strong> ` +
+      (location.protocol === 'file:' ? 'This page was opened as a file. Open it with Live Server instead.' : esc(err.message)) + '</p>';
+    throw err;
+  }
+
+  // One row per generating unit -> one entry per plant, holding its units
+  const byPlant = new Map();
+  let skipped = 0;
+  for (const f of geojson.features) {
+    const p = f.properties || {};
+    let c = f.geometry && f.geometry.coordinates;          // [lng, lat]
+    while (Array.isArray(c) && Array.isArray(c[0])) c = c[0];
+    const mw = Number(p.mw), on = Number(p.on_year);
+    const offRaw = p.off_year;
+    const off = (offRaw === null || offRaw === undefined || offRaw === '') ? null : Number(offRaw);
+    if (!c || !Number.isFinite(mw) || !Number.isFinite(on) || !REGION[p.state]) { skipped++; continue; }
+    const kind = (p.off_type === 'retired' || p.off_type === 'planned') && Number.isFinite(off) ? p.off_type : null;
+    if (!byPlant.has(p.plant_id)) {
+      byPlant.set(p.plant_id, { id: p.plant_id, name: p.plant_name, state: p.state, region: REGION[p.state],
+                               lat: c[1], lng: c[0], units: [],
+                               owner: p.owner || '', sector: p.sector_group || p.sector || '',
+                               ba: p.ba_code || '', grid: p.grid_region || 'Not reported' });
+    }
+    byPlant.get(p.plant_id).units.push({ gen: p.gen_id, mw, on, off: kind ? off : null, kind,
+                                         owner: p.owner || '', grid: p.grid_region || 'Not reported' });
+  }
+  const PLANTS = [...byPlant.values()];
+  const UNIT_COUNT = PLANTS.reduce((s, p) => s + p.units.length, 0);
+  for (const p of PLANTS) {
+    p.units.sort((a, b) => a.on - b.on);
+    p.firstOn = Math.min(...p.units.map(u => u.on));
+    p.maxMW = p.units.reduce((s, u) => s + u.mw, 0);
+  }
+  // Biggest plants first, so smaller ones are drawn on top and stay clickable
+  PLANTS.sort((a, b) => b.maxMW - a.maxMW);
+  console.log(`Loaded ${UNIT_COUNT} units at ${PLANTS.length} plants` + (skipped ? ` (${skipped} rows skipped)` : ''));
+
+  document.title = CONFIG.title;
+  document.getElementById('title').textContent = CONFIG.title;
+  document.getElementById('subtitle').textContent = CONFIG.subtitle;
+  document.getElementById('notes').innerHTML = `
+    <p><strong>Source:</strong> U.S. Energy Information Administration, Preliminary Monthly Electric Generator Inventory
+       (Form EIA-860M), ${esc(CONFIG.dataAsOf)}. Nameplate capacity of ${UNIT_COUNT.toLocaleString()} coal-fired generating units
+       (conventional steam coal and coal IGCC) at ${PLANTS.length} plants.</p>
+    <p><strong>Before ${CONFIG.dataStartsYear}:</strong> EIA’s list of retired units starts in ${CONFIG.dataStartsYear}, so earlier years show only
+       units that were still operating in ${CONFIG.dataStartsYear} or later. Coal capacity in those years was higher than shown.</p>
+    <p><strong>From ${CONFIG.todayYear} on:</strong> retirements are owners’ announced plans, which have been changing; units with no
+       announced date are assumed to keep running. Capacity is shown as of the end of each year.</p>
+    <p><strong>Grid region</strong> comes from each unit's balancing authority in EIA's data: the seven ISO/RTO markets by name,
+       and utility-run areas outside them grouped as "Non-market East" or "Non-market West".</p>
+    <p>Excluded: Puerto Rico, and one 1.5 MW plant with no location${skipped ? `; ${skipped} rows could not be read` : ''}.</p>`;
+
+  // =================================================================
+  // Map
+  // =================================================================
+  const map = L.map('map', { zoomSnap: 0.25, zoomControl: false }).fitBounds([[24.5, -124.8], [49.4, -66.9]]);
+  // Basemaps with open terms, no API key:
+  //  - Light: OpenFreeMap's "Positron" style (OpenStreetMap data). Free, no usage limits or keys:
+  //    https://openfreemap.org
+  //  - Imagery: USGS National Map orthoimagery, public domain with no use restrictions.
+  const basemaps = {
+    'Light': L.maplibreGL({
+      style: 'https://tiles.openfreemap.org/styles/positron',
+      attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>'
+    }),
+    'Imagery (USGS)': L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 16, attribution: 'Imagery: USDA, <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank">USGS The National Map</a>'
+    })
+  };
+  basemaps['Light'].addTo(map);
+
+  // Hide city, road and other labels so the basemap stays quiet; keep country, state and water names
+  const glMap = basemaps['Light'].getMaplibreMap();
+  const quietLabels = () => glMap.getStyle().layers.forEach(l => {
+    if (l.type === 'symbol' && !/country|state|water|ocean|sea|marine/i.test(l.id)) glMap.setLayoutProperty(l.id, 'visibility', 'none');
+  });
+  if (glMap.isStyleLoaded()) quietLabels(); else glMap.once('load', quietLabels);
+
+  const plantLayer = L.layerGroup().addTo(map);
+  const radiusFor = mw => 2.5 + Math.sqrt(mw) * 0.3;
+
+  for (const p of PLANTS) {
+    p.marker = L.circleMarker([p.lat, p.lng], { radius: 4, weight: 1 });
+    p.marker.bindTooltip(esc(p.name));
+    p.marker.bindPopup(() => plantPopup(p));
+  }
+
+  L.control.layers(basemaps, null, { position: 'topright' }).addTo(map);
+  L.control.zoom({ position: 'topright' }).addTo(map);
+
+  // Legend (bottom left), rebuilt when "Color by" changes
+  const legend = L.control({ position: 'bottomleft' });
+  legend.onAdd = () => { legend._div = L.DomUtil.create('div', 'legend'); return legend._div; };
+  legend.addTo(map);
+  function updateLegend() {
+    const m = MODE();
+    legend._div.innerHTML = `
+      <div class="group">${esc(m.legendTitle)}</div>
+      ${m.classes.map(c => `<div class="row"><span class="sw"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="${c.color}" stroke="#fff"/></svg></span>${esc(c.name)}</div>`).join('')}
+      <div class="group">Closed</div>
+      <div class="row"><span class="sw"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="${CONFIG.retiredColor}" stroke-width="1.5"/></svg></span>Retired</div>
+      <div class="row"><span class="sw"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="${CONFIG.retiredColor}" stroke-width="1.5" stroke-dasharray="2 2"/></svg></span>Announced retirement reached</div>
+      <div class="group">Circle size = operating MW</div>`;
+  }
+
+  function plantPopup(p) {
+    const y = currentYear;
+    const rows = p.units.map(u => {
+      let end = '—', cls = '';
+      if (u.off !== null) {
+        end = u.kind === 'planned' ? `${u.off} (planned)` : `${u.off}`;
+        if (u.off <= y) cls = 'gone';
+        if (u.kind === 'planned') cls += ' planned';
+      }
+      if (u.on > y) cls = 'gone';
+      return `<tr class="${cls}"><td>${esc(u.gen)}</td><td class="num">${fmt(u.mw)}</td><td>${u.on}</td><td>${esc(end)}</td></tr>`;
+    }).join('');
+    const opMW = p.units.filter(u => isOn(u, y)).reduce((s, u) => s + u.mw, 0);
+    return `
+      <div class="popup-title">${esc(p.name)}</div>
+      <div class="popup-sub">${esc(STATE_NAMES[p.state] || p.state)} · ${esc(p.grid)}${p.ba ? ` (${esc(p.ba)})` : ''} · EIA plant ID ${esc(p.id)}</div>
+      <div class="popup-sub">${esc([...new Set(p.units.map(u => u.owner).filter(Boolean))].join('; '))}${p.sector ? ` · ${esc(p.sector)}` : ''}</div>
+      <div class="popup-sub">Operating in ${y}: <strong>${fmt(opMW)} MW</strong> of ${fmt(p.maxMW)} MW</div>
+      <table class="popup-table">
+        <tr><th>Unit</th><th>MW</th><th>Online</th><th>Retired</th></tr>${rows}
+      </table>`;
+  }
+
+  // =================================================================
+  // Filter + per-year series
+  // =================================================================
+  let currentState = 'all';
+  let currentYear = CONFIG.todayYear;
+  let series = null;   // per-year totals for the current filter
+
+  let currentGrid = 'all';
+  const inFilter = p => (currentState === 'all' || p.state === currentState) &&
+                        (currentGrid === 'all' || p.grid === currentGrid);
+
+  function buildSeries() {
+    const m = MODE();
+    const byClass = Object.fromEntries(m.classes.map(c => [c.key, YEARS.map(() => 0)]));
+    const added = YEARS.map(() => 0), retired = YEARS.map(() => 0), planned = YEARS.map(() => 0);
+    for (const p of PLANTS) {
+      if (!inFilter(p)) continue;
+      for (const u of p.units) {
+        const key = m.classOf(u);
+        YEARS.forEach((y, i) => { if (isOn(u, y)) byClass[key][i] += u.mw / 1000; });
+        const ai = u.on - CONFIG.startYear;
+        if (ai >= 0 && ai < YEARS.length) added[ai] += u.mw / 1000;
+        if (u.off !== null) {
+          const ri = u.off - CONFIG.startYear;
+          if (ri >= 0 && ri < YEARS.length) (u.kind === 'planned' ? planned : retired)[ri] -= u.mw / 1000;
+        }
+      }
+    }
+    const total = YEARS.map((_, i) => m.classes.reduce((s, c) => s + byClass[c.key][i], 0));
+    return { byClass, added, retired, planned, total };
+  }
+
+  // =================================================================
+  // Charts
+  // =================================================================
+  Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
+  Chart.defaults.color = '#666666';
+
+  // Draws the shaded "partial data" and "announced plans" bands, and the current-year line
+  const timelinePlugin = {
+    id: 'timeline',
+    beforeDatasetsDraw(chart) {
+      const { ctx, chartArea: a, scales: { x } } = chart;
+      const px = y => x.getPixelForValue(y - CONFIG.startYear);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.045)';
+      ctx.fillRect(a.left, a.top, px(CONFIG.dataStartsYear) - a.left, a.bottom - a.top);
+      ctx.fillStyle = 'rgba(106,76,226,0.07)';
+      ctx.fillRect(px(CONFIG.todayYear - 0.5), a.top, a.right - px(CONFIG.todayYear - 0.5), a.bottom - a.top);
+      ctx.restore();
+    },
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea: a, scales: { x } } = chart;
+      const xp = x.getPixelForValue(currentYear - CONFIG.startYear);
+      ctx.save();
+      ctx.strokeStyle = '#191919'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(xp, a.top); ctx.lineTo(xp, a.bottom); ctx.stroke();
+      ctx.restore();
+    }
+  };
+
+  const decadeTicks = { autoSkip: false, maxRotation: 0,
+    callback: (v, i) => (YEARS[i] % 20 === 10 || YEARS[i] === CONFIG.startYear) ? YEARS[i] : '' };
+
+  const capacityChart = new Chart(document.getElementById('chart-capacity'), {
+    type: 'line',
+    data: {
+      labels: YEARS,
+      datasets: []   // filled by refreshCharts() from the current "Color by" mode
+    },
+    options: {
+      maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, padding: 10 } },
+        tooltip: { callbacks: {
+          title: items => `${items[0].label}`,
+          label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y, 1)} GW`,
+          footer: items => `Total: ${fmt(items.reduce((s, i) => s + i.parsed.y, 0), 1)} GW` } }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: decadeTicks },
+        y: { stacked: true, beginAtZero: true, grid: { color: '#ececec' }, border: { display: false } }
+      },
+      onClick: (evt, els, chart) => {
+        const i = Math.round(chart.scales.x.getValueForPixel(evt.x));
+        if (i >= 0 && i < YEARS.length) setYear(YEARS[i]);
+      }
+    },
+    plugins: [timelinePlugin]
+  });
+
+  const changeChart = new Chart(document.getElementById('chart-change'), {
+    type: 'bar',
+    data: {
+      labels: YEARS,
+      datasets: [
+        { label: 'Added',   data: [], backgroundColor: CONFIG.addedColor, stack: 's' },
+        { label: 'Retired', data: [], backgroundColor: CONFIG.retiredBarColor, stack: 's' },
+        { label: 'Announced retirement', data: [], backgroundColor: CONFIG.plannedBarColor, stack: 's' }
+      ]
+    },
+    options: {
+      maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, padding: 10 } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${fmt(Math.abs(c.parsed.y), 1)} GW` } }
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false }, ticks: decadeTicks },
+        y: { stacked: true, grid: { color: '#ececec' }, border: { display: false }, ticks: { callback: v => fmt(Math.abs(v)) } }
+      },
+      onClick: (evt, els, chart) => {
+        const i = Math.round(chart.scales.x.getValueForPixel(evt.x));
+        if (i >= 0 && i < YEARS.length) setYear(YEARS[i]);
+      }
+    },
+    plugins: [timelinePlugin]
+  });
+
+  function refreshCharts() {
+    capacityChart.data.datasets = MODE().classes.map((c, i) => ({
+      label: c.name, data: series.byClass[c.key], borderColor: c.color, backgroundColor: c.color + 'd9',
+      fill: i === 0 ? 'origin' : '-1',   // stack each class on the one below
+      pointRadius: 0, borderWidth: 1, tension: 0
+    }));
+    document.getElementById('capacity-title').textContent = MODE().title;
+    changeChart.data.datasets[0].data = series.added;
+    changeChart.data.datasets[1].data = series.retired;
+    changeChart.data.datasets[2].data = series.planned;
+    capacityChart.update(); changeChart.update();
+  }
+
+  // =================================================================
+  // Year: map symbols and numbers
+  // =================================================================
+  function renderYear() {
+    const y = currentYear;
+    let opMW = 0, opPlants = 0, retiredMW = 0, plannedMW = 0;
+
+    for (const p of PLANTS) {
+      const show = inFilter(p) && p.firstOn <= y;
+      if (!show) { plantLayer.removeLayer(p.marker); continue; }
+      let on = 0, hasPlanned = false;
+      const mwByClass = {};
+      for (const u of p.units) {
+        if (isOn(u, y)) {
+          on += u.mw;
+          const key = MODE().classOf(u);
+          mwByClass[key] = (mwByClass[key] || 0) + u.mw;
+        }
+        else if (u.off !== null && u.off <= y) {
+          if (u.kind === 'planned') { plannedMW += u.mw; hasPlanned = true; } else retiredMW += u.mw;
+        }
+      }
+      if (on > 0) {
+        opMW += on; opPlants++;
+        const mainClass = Object.entries(mwByClass).sort((a, b) => b[1] - a[1])[0][0];
+        p.marker.setStyle({ radius: radiusFor(on), fillColor: classColor(mainClass), fillOpacity: 0.85,
+                            color: '#ffffff', weight: 1, dashArray: null, opacity: 1 });
+        plantLayer.addLayer(p.marker);
+        p.marker.bringToFront();
+      } else {
+        p.marker.setStyle({ radius: Math.max(3, radiusFor(p.maxMW) * 0.6), fillOpacity: 0,
+                            color: CONFIG.retiredColor, weight: 1.2, opacity: 0.75, dashArray: hasPlanned ? '2 3' : null });
+        plantLayer.addLayer(p.marker);
+        p.marker.bringToBack();
+      }
+    }
+
+    document.getElementById('kpi-gw').textContent = fmt(opMW / 1000, 1);
+    document.getElementById('kpi-plants').textContent = fmt(opPlants);
+    document.getElementById('kpi-retired').textContent = fmt(retiredMW / 1000, 1);
+    document.getElementById('kpi-planned').textContent = fmt(plannedMW / 1000, 1);
+
+    document.getElementById('year-readout').textContent = y;
+    // Caveat beside the year: partial data before 2002, announced plans from 2026 on
+    const tag = document.getElementById('year-tag');
+    if (y >= CONFIG.todayYear) { tag.textContent = 'Includes announced retirements'; tag.className = 'year-tag future'; }
+    else if (y < CONFIG.dataStartsYear) { tag.textContent = `Only units still running in ${CONFIG.dataStartsYear} or later`; tag.className = 'year-tag'; }
+    else { tag.textContent = ''; tag.className = 'year-tag'; }
+
+    capacityChart.draw(); changeChart.draw();   // move the year line
+  }
+
+  // =================================================================
+  // Slider and play button
+  // =================================================================
+  const slider = document.getElementById('year-slider');
+  slider.min = CONFIG.startYear; slider.max = CONFIG.endYear; slider.step = 1; slider.value = currentYear;
+  slider.addEventListener('input', () => { stop(); setYear(+slider.value); });
+
+  // Decade labels above the slider, plus "Today"
+  const marks = document.getElementById('slider-marks');
+  const pct = y => (y - CONFIG.startYear) / (CONFIG.endYear - CONFIG.startYear) * 100;
+  marks.innerHTML = YEARS.filter(y => y % 10 === 0 && Math.abs(y - CONFIG.todayYear) > 3)
+    .map(y => `<span style="left:${pct(y)}%">${y}</span>`).join('') +
+    `<span class="today" style="left:${pct(CONFIG.todayYear)}%">Today</span>`;
+
+  function setYear(y) {
+    currentYear = Math.max(CONFIG.startYear, Math.min(CONFIG.endYear, y));
+    slider.value = currentYear;
+    renderYear();
+  }
+
+  let timer = null;
+  const playBtn = document.getElementById('play');
+  function stop() { clearInterval(timer); timer = null; playBtn.textContent = '▶ Play'; playBtn.setAttribute('aria-label', 'Play the timeline'); }
+  function play() {
+    if (currentYear >= CONFIG.endYear) setYear(CONFIG.startYear);
+    playBtn.textContent = '❚❚ Pause'; playBtn.setAttribute('aria-label', 'Pause the timeline');
+    timer = setInterval(() => {
+      if (currentYear >= CONFIG.endYear) { stop(); return; }
+      setYear(currentYear + 1);
+    }, CONFIG.playSpeedMs);
+  }
+  playBtn.addEventListener('click', () => timer ? stop() : play());
+
+  // =================================================================
+  // State filter and recording mode
+  // =================================================================
+  const stateSelect = document.getElementById('state-select');
+  [...new Set(PLANTS.map(p => p.state))].sort((a, b) => (STATE_NAMES[a] || a).localeCompare(STATE_NAMES[b] || b))
+    .forEach(s => stateSelect.add(new Option(STATE_NAMES[s] || s, s)));
+  function applyFilters() {
+    series = buildSeries();
+    refreshCharts();
+    renderYear();
+    const pts = PLANTS.filter(inFilter).map(p => [p.lat, p.lng]);
+    if (currentState === 'all' && currentGrid === 'all') map.flyToBounds([[24.5, -124.8], [49.4, -66.9]], { duration: 0.8 });
+    else if (pts.length) map.flyToBounds(L.latLngBounds(pts).pad(0.25), { duration: 0.8, maxZoom: 8 });
+  }
+  stateSelect.addEventListener('change', () => { currentState = stateSelect.value; applyFilters(); });
+
+  const gridSelect = document.getElementById('grid-select');
+  ['PJM', 'MISO', 'SPP', 'ERCOT', 'NYISO', 'ISO-NE', 'CAISO', 'Non-market East', 'Non-market West', 'Not reported']
+    .filter(g => PLANTS.some(p => p.grid === g))
+    .forEach(g => gridSelect.add(new Option(g, g)));
+  gridSelect.addEventListener('change', () => { currentGrid = gridSelect.value; applyFilters(); });
+
+  document.getElementById('color-select').addEventListener('change', e => {
+    colorMode = e.target.value;
+    series = buildSeries();
+    refreshCharts();
+    updateLegend();
+    renderYear();
+  });
+
+
+  // =================================================================
+  // Start
+  // =================================================================
+  series = buildSeries();
+  refreshCharts();
+  updateLegend();
+  setYear(CONFIG.todayYear);
+  }
+  </script>
+</body>
+</html>
